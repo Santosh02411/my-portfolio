@@ -235,3 +235,182 @@ document.getElementById('year').textContent = new Date().getFullYear();
   });
   document.addEventListener('mouseleave', () => { mouse.active = false; });
 })();
+
+/* =========================================================
+   v2 UPGRADE
+========================================================= */
+(function () {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ---- scroll progress + back-to-top
+  const bar = document.getElementById('scrollProgress');
+  const back = document.getElementById('backTop');
+  function onScroll() {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    if (bar) bar.style.transform = `scaleX(${max > 0 ? window.scrollY / max : 0})`;
+    if (back) back.classList.toggle('is-shown', window.scrollY > 700);
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+  if (back) back.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+
+  // ---- cursor spotlight
+  const spot = document.getElementById('cursorSpotlight');
+  if (spot && !reduce) {
+    window.addEventListener('mousemove', (e) => {
+      spot.style.setProperty('--sx', e.clientX + 'px');
+      spot.style.setProperty('--sy', e.clientY + 'px');
+    }, { passive: true });
+  }
+
+  // ---- typed role rotator
+  const typed = document.getElementById('roleTyped');
+  if (typed) {
+    let roles = [];
+    try { roles = JSON.parse(typed.dataset.roles); } catch (_) {}
+    if (roles.length && !reduce) {
+      let r = 0, c = roles[0].length, del = true;
+      const tick = () => {
+        const word = roles[r];
+        typed.textContent = word.slice(0, c);
+        let wait = del ? 45 : 85;
+        if (!del && c === word.length) { del = true; wait = 1700; }
+        else if (del && c === 0) { del = false; r = (r + 1) % roles.length; wait = 350; }
+        else c += del ? -1 : 1;
+        // first pass: wait before deleting the initial word
+        setTimeout(tick, wait);
+      };
+      setTimeout(tick, 1800);
+    }
+  }
+
+  // ---- count-up stats
+  const nums = document.querySelectorAll('.stat-num[data-count]');
+  const countIO = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (!en.isIntersecting) return;
+      const el = en.target, target = +el.dataset.count;
+      countIO.unobserve(el);
+      if (reduce) { el.textContent = target; return; }
+      const t0 = performance.now(), dur = 1300;
+      (function step(now) {
+        const p = Math.min((now - t0) / dur, 1);
+        el.textContent = Math.round(target * (1 - Math.pow(1 - p, 3)));
+        if (p < 1) requestAnimationFrame(step);
+      })(t0);
+    });
+  }, { threshold: 0.6 });
+  nums.forEach((n) => countIO.observe(n));
+
+  // ---- nav scroll-spy
+  const links = [...document.querySelectorAll('.main-nav a')];
+  const map = new Map(links.map((a) => [a.getAttribute('href').slice(1), a]));
+  const spy = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (en.isIntersecting) {
+        links.forEach((l) => l.classList.remove('is-active'));
+        const a = map.get(en.target.id);
+        if (a) a.classList.add('is-active');
+      }
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  map.forEach((_, id) => { const s = document.getElementById(id); if (s) spy.observe(s); });
+
+  // ---- staggered reveal for grids
+  document.querySelectorAll('.project-grid, .skills-grid, .cert-grid, .principles').forEach((grid) => {
+    [...grid.children].forEach((child, i) => {
+      child.style.transitionDelay = Math.min(i * 60, 360) + 'ms';
+      child.addEventListener('transitionend', () => { child.style.transitionDelay = ''; }, { once: true });
+    });
+  });
+  document.querySelectorAll('.principle').forEach((p) => {
+    p.classList.add('reveal');
+    io.observe(p);
+  });
+
+  // ---- 3D tilt on featured project cards
+  if (!reduce && window.matchMedia('(hover: hover)').matches) {
+    document.querySelectorAll('.project-card.featured').forEach((card) => {
+      card.addEventListener('mousemove', (e) => {
+        const r = card.getBoundingClientRect();
+        const px = (e.clientX - r.left) / r.width - 0.5;
+        const py = (e.clientY - r.top) / r.height - 0.5;
+        card.style.setProperty('--ry', (px * 5).toFixed(2) + 'deg');
+        card.style.setProperty('--rx', (-py * 5).toFixed(2) + 'deg');
+      });
+      card.addEventListener('mouseleave', () => {
+        card.style.setProperty('--rx', '0deg');
+        card.style.setProperty('--ry', '0deg');
+      });
+    });
+  }
+
+  // ---- project filter
+  const chips = document.querySelectorAll('.chip');
+  const cards = document.querySelectorAll('.project-card');
+  const count = document.getElementById('filterCount');
+  const moreTitle = document.getElementById('moreTitle');
+  function applyFilter(f) {
+    let shown = 0, miniShown = 0;
+    cards.forEach((card) => {
+      const ok = f === 'all' || card.dataset.cat.split(' ').includes(f);
+      card.classList.toggle('is-hidden', !ok);
+      if (ok) {
+        shown++;
+        if (!card.classList.contains('featured')) miniShown++;
+        card.classList.add('is-visible');
+      }
+    });
+    if (moreTitle) moreTitle.classList.toggle('is-hidden', miniShown === 0);
+    if (count) count.textContent = `${shown} project${shown === 1 ? '' : 's'}`;
+  }
+  chips.forEach((chip) => chip.addEventListener('click', () => {
+    chips.forEach((c) => { c.classList.remove('is-active'); c.setAttribute('aria-selected', 'false'); });
+    chip.classList.add('is-active');
+    chip.setAttribute('aria-selected', 'true');
+    applyFilter(chip.dataset.filter);
+  }));
+  applyFilter('all');
+
+  // ---- certifications show-all toggle
+  const certGrid = document.getElementById('certGrid');
+  const certBtn = document.getElementById('certToggle');
+  if (certGrid && certBtn) {
+    const total = certGrid.children.length;
+    certBtn.addEventListener('click', () => {
+      const open = certGrid.classList.toggle('is-open');
+      certBtn.setAttribute('aria-expanded', String(open));
+      certBtn.firstChild.textContent = open ? 'Show fewer ' : `Show all ${total} `;
+      certGrid.querySelectorAll('.cert-card').forEach((c) => c.classList.add('is-visible'));
+    });
+  }
+
+  // ---- contact form (AJAX, with graceful fallback to normal POST)
+  const form = document.getElementById('contactForm');
+  const status = document.getElementById('formStatus');
+  const btn = document.getElementById('formBtn');
+  if (form && window.fetch) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      status.className = 'form-status';
+      status.textContent = 'Sending…';
+      btn.disabled = true;
+      try {
+        const res = await fetch('https://formsubmit.co/ajax/santoshmadannavar@gmail.com', {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: new FormData(form),
+        });
+        if (!res.ok) throw new Error('bad status');
+        status.classList.add('ok');
+        status.textContent = "Thanks — message sent. I'll get back to you soon.";
+        form.reset();
+      } catch (_) {
+        status.classList.add('err');
+        status.textContent = 'Could not send. Please email me directly at santoshmadannavar@gmail.com.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+})();
